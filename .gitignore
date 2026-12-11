@@ -1,0 +1,17 @@
+# Local research checkouts and scratch work, never submission code.
+/refer-*/
+/s-*/
+
+# Multica runtime context stays local.
+/AGENTS.md
+/.agent_context/
+/.multica/
+
+# Local tools, credentials, course materials and generated files.
+/.pi/
+/.env
+/.env.*
+/CG13/
+/build/
+/build-*/
+.DS_Store
