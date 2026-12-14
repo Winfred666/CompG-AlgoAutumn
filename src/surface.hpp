@@ -60,12 +60,16 @@ inline Point evaluate(const Patch& patch, double u, double v) {
 struct Camera {
     double azimuth, elevation;
 
-    Point project(Point p) const {
+    std::array<Point, 3> axes() const {
         double a = azimuth * std::acos(-1) / 180;
         double b = elevation * std::acos(-1) / 180;
-        double x = p.x * std::cos(a) - p.y * std::sin(a);
-        double y = p.x * std::sin(a) + p.y * std::cos(a);
-        return {x, (p.z - 60) * std::cos(b) + y * std::sin(b),
-                (p.z - 60) * std::sin(b) - y * std::cos(b)};
+        double c = std::cos(a), s = std::sin(a), h = std::cos(b), v = std::sin(b);
+        return {{{c, -s, 0}, {s*v, c*v, h}, {-s*h, -c*h, v}}};
+    }
+
+    Point project(Point p) const {
+        auto dot = [&](Point d) { return p.x*d.x + p.y*d.y + (p.z-60)*d.z; };
+        auto [x, y, z] = axes();
+        return {dot(x), dot(y), dot(z)};
     }
 };

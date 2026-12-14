@@ -1,4 +1,6 @@
 #include "../src/visibility.hpp"
+#include "hlr.hpp"
+#include "scores.hpp"
 #include <chrono>
 #include <iomanip>
 #include <iostream>
@@ -11,43 +13,56 @@ void label(std::ostream& out, int x, int y, int size, const std::string& value) 
 }
 
 void panel(std::ostream& out, const std::vector<Patch>& scene, Camera view, int density) {
-    constexpr int steps = 32;
-    int kept = 0, total = 0;
+    auto curves = benchmark(scene, view, density);
+    if (view.azimuth == 0 && density == 0) {
+        auto body = [&](int patch, int i) {
+            for (const Curve& c : curves)
+                if (&c.patch == &scene.at(patch) && c.axis == 1 && c.s == 0) return c.reference[i];
+            throw std::runtime_error("Missing body edge");
+        };
+        auto front = body(0, 15), back = body(7, 16);
+        if (front != true || back != false) throw std::runtime_error("Overlapping body edges");
+        Scores swapped;
+        swapped.add(*front, false);
+        swapped.add(*back, true);
+        if (swapped.fn != 1 || swapped.fp != 1) throw std::runtime_error("Visibility counts");
+    }
+    Scores scores;
+    int kept = 0, unsupported = 0;
     auto start = Clock::now();
-    for (const auto& patch : scene) {
-        for (int k = 0; k <= density + 1; ++k) {
-            double s = double(k) / (density + 1);
-            bool border = k == 0 || k == density + 1;
-            for (int axis : {0, 1}) {
-                auto sample = [&](double t) { return axis ? evaluate(patch, s, t) : evaluate(patch, t, s); };
-                out << "<path stroke='" << (border ? "#153752" : "#008b82") << "' d='";
-                bool drawing = false;
-                for (int i = 0; i < steps; ++i) {
-                    ++total;
-                    if (!visible(sample((i + 0.5) / steps), scene, view)) {
-                        drawing = false;
-                        continue;
-                    }
-                    ++kept;
-                    if (!drawing) {
-                        Point p = view.project(sample(double(i) / steps));
-                        out << 'M' << p.x << ' ' << -p.y;
-                    }
-                    Point q = view.project(sample(double(i + 1) / steps));
-                    out << 'L' << q.x << ' ' << -q.y;
-                    drawing = true;
-                }
-                out << "'/>";
+    for (const Curve& curve : curves) {
+        bool border = curve.boundary();
+        out << "<path stroke='" << (border ? "#153752" : "#008b82") << "' d='";
+        bool drawing = false;
+        for (int i = 0; i < steps; ++i) {
+            bool draw = visible(curve.sample((i + 0.5) / steps), scene, view);
+            if (curve.reference[i]) scores.add(*curve.reference[i], draw);
+            else ++unsupported;
+            if (!draw) {
+                drawing = false;
+                continue;
             }
+            ++kept;
+            if (!drawing) {
+                Point p = view.project(curve.sample(double(i) / steps));
+                out << 'M' << p.x << ' ' << -p.y;
+            }
+            Point q = view.project(curve.sample(double(i + 1) / steps));
+            out << 'L' << q.x << ' ' << -q.y;
+            drawing = true;
         }
+        out << "'/>";
     }
     auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count();
     std::cout << variant << ',' << view.azimuth << ',' << view.elevation << ',' << density << ',' << scene.size()
-              << ',' << total << ',' << kept << ',' << us << '\n';
+              << ',' << steps * curves.size() << ',' << kept << ',' << us << ',' << unsupported
+              << ',' << scores.tp << ',' << scores.fp << ',' << scores.fn << ',' << scores.tn
+              << ',' << scores.precision() << ',' << scores.recall() << ',' << scores.f1() << '\n';
 }
 
 int main(int argc, char** argv) try {
     if (argc != 3) throw std::runtime_error("Expected patch file and output SVG");
+    plate();
     auto scene = loadPatches(argv[1]);
     if (scene.size() != 32) throw std::runtime_error("Expected 32 teapot patches");
     std::ofstream out(argv[2]);
@@ -57,7 +72,7 @@ int main(int argc, char** argv) try {
         << "<rect width='1140' height='650' fill='#f4f6f8'/><g font-family='DejaVu Sans,sans-serif'>";
     label(out, 26, 40, 24, std::string(variant) + "   /   Utah teapot     ·     " + method);
     label(out, 754, 39, 16, "32 patches    /    32 segments per curve");
-    std::cout << "variant,azimuth_deg,elevation_deg,interior_iso,patches,segments,kept,draw_us\n";
+    std::cout << "variant,azimuth_deg,elevation_deg,interior_iso,patches,segments,kept,draw_us,unsupported,tp,fp,fn,tn,precision,recall,f1\n";
     std::array<Camera, 3> views{{{0, 0}, {35, 25}, {70, 50}}};
     for (int col = 0; col < 3; ++col) {
         Camera view = views[col];
