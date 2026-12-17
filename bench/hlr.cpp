@@ -9,7 +9,7 @@
 #include <BRep_Tool.hxx>
 #include <GProp_GProps.hxx>
 #include <Geom2d_Line.hxx>
-#include <Geom_BezierSurface.hxx>
+#include <HLRAlgo_EdgeIterator.hxx>
 #include <HLRBRep_Algo.hxx>
 #include <HLRBRep_Data.hxx>
 #include <HLRBRep_EdgeData.hxx>
@@ -58,50 +58,60 @@ void plate() {
     if (!(std::abs(length - 404.283) / 404.283 <= 1e-2)) throw std::runtime_error("Plate regression");
 }
 
-static void classify(Curve& curve, HLRBRep_EdgeData& edge) {
-    if (edge.Vertical()) return;
+using Parts = std::array<Intrv_Intervals, 2>;
+
+static void classify(Parts& parts, const Curve& curve, HLRBRep_EdgeData& edge) {
+    if (edge.Vertical() || (!curve.patch && curve.edge.IsNull())) return;
     auto& status = edge.Status();
     float ta, tb;
     double a, b;
     status.Bounds(a, ta, b, tb);
-    for (int i = 0; i < steps; ++i) {
-        double t = (i + 0.5) / steps;
-        if (t <= a || t >= b) continue;
-        Point p = curve.sample(t);
-        if (!edge.Geometry().Value3D(t).IsEqual({p.x,p.y,p.z}, Precision::Confusion()))
-            throw std::runtime_error("HLR source mismatch");
-        bool visible = false;
-        for (int j = 1; j <= status.NbVisiblePart(); ++j) {
-            double lo, hi;
-            status.VisiblePart(j, lo, ta, hi, tb);
-            if (t == lo || t == hi) throw std::runtime_error("Midpoint at HLR transition");
-            if (lo < t && t < hi) visible = true;
-        }
-        if (curve.reference[i]) throw std::runtime_error("Overlapping HLR ranges");
-        curve.reference[i] = visible;
+    double t = (a + b) / 2;
+    Point p = curve.sample(t);
+    if (!edge.Geometry().Value3D(t).IsEqual({p.x,p.y,p.z}, Precision::Confusion()))
+        throw std::runtime_error("HLR source mismatch");
+    HLRAlgo_EdgeIterator it;
+    for (it.InitVisible(status); it.MoreVisible(); it.NextVisible()) {
+        it.Visible(a, ta, b, tb);
+        parts[true].Unite({a, b});
+    }
+    for (it.InitHidden(status); it.MoreHidden(); it.NextHidden()) {
+        it.Hidden(a, ta, b, tb);
+        parts[false].Unite({a, b});
     }
 }
 
-static void excludeConflictingSeams(std::vector<Curve>& curves) {
+static Intrv_Intervals reversed(const Intrv_Intervals& parts) {
+    Intrv_Intervals result;
+    for (int i = parts.NbIntervals(); i > 0; --i) {
+        const auto& part = parts.Value(i);
+        result.Unite({1 - part.End(), 1 - part.Start()});
+    }
+    return result;
+}
+
+static void excludeConflictingSeams(const std::vector<Curve>& curves, std::vector<Parts>& parts) {
     using Poles = std::array<std::array<double, 3>, 4>;
-    std::map<Poles, std::pair<Curve*, bool>> seams;
-    for (Curve& curve : curves) {
+    std::map<Poles, std::pair<size_t, bool>> seams;
+    for (size_t i = 0; i < curves.size(); ++i) {
+        const Curve& curve = curves[i];
         if (!curve.boundary()) continue;
         Poles poles;
         for (int j = 0; j < 4; ++j) {
             auto p = curve.pole(j);
             poles[j] = {p.x, p.y, p.z};
         }
-        Poles reversed = poles;
-        std::reverse(reversed.begin(), reversed.end());
-        bool flip = reversed < poles;
-        auto [it, first] = seams.try_emplace(std::min(poles, reversed), &curve, flip);
+        Poles reverse = poles;
+        std::reverse(reverse.begin(), reverse.end());
+        bool flip = reverse < poles;
+        auto [it, first] = seams.try_emplace(std::min(poles, reverse), i, flip);
         if (first) continue;
         auto [other, otherFlip] = it->second;
-        for (int i = 0; i < steps; ++i) {
-            auto& a = curve.reference[i];
-            auto& b = other->reference[flip == otherFlip ? i : steps-1-i];
-            if (a != b) a = b = std::nullopt;
+        for (bool visible : {false, true}) {
+            auto& a = parts[i][visible];
+            auto& b = parts[other][visible];
+            a.Intersect(flip == otherFlip ? b : reversed(b));
+            b = flip == otherFlip ? a : reversed(a);
         }
     }
 }
@@ -134,39 +144,50 @@ static TopoDS_Edge sourceEdge(const Curve& curve, const TopoDS_Face& original,
     return edge;
 }
 
-std::vector<Curve> benchmark(const std::vector<Patch>& scene, Camera view, int density) {
-    BRep_Builder builder;
-    TopoDS_Compound shape;
-    builder.MakeCompound(shape);
-    TopTools_IndexedMapOfShape faces;
-    for (const Patch& patch : scene) {
-        TColgp_Array2OfPnt poles(1, 4, 1, 4);
-        for (int i = 0; i < 16; ++i) {
-            auto [x,y,z] = patch[i];
-            poles.SetValue(i/4+1, i%4+1, {x,y,z});
+static std::vector<Interval> partition(const Curve& curve, const Parts& parts) {
+    std::vector<Interval> result;
+    Intrv_Intervals unknown(Intrv_Interval(curve.first, curve.last));
+    auto append = [&](const Intrv_Intervals& ranges, std::optional<bool> visible) {
+        for (int j = 1; j <= ranges.NbIntervals(); ++j) {
+            const auto& r = ranges.Value(j);
+            result.push_back({r.Start(), r.End(), visible});
         }
-        TopoDS_Face face = BRepBuilderAPI_MakeFace(new Geom_BezierSurface(poles), Precision::Confusion());
-        faces.Add(face);
-        builder.Add(shape, face);
+    };
+    for (bool visible : {false, true}) {
+        append(parts[visible], visible);
+        unknown.Subtract(parts[visible]);
     }
+    append(unknown, std::nullopt);
+    std::sort(result.begin(), result.end(), [](auto a, auto b) { return a.first < b.first; });
+    double next = curve.first;
+    for (auto& range : result) {
+        if (std::abs(range.first - next) > Precision::PConfusion() || range.last <= next)
+            throw std::runtime_error("Invalid HLR interval");
+        range.first = next;
+        next = range.last;
+    }
+    if (next != curve.last) throw std::runtime_error("Incomplete HLR curve");
+    return result;
+}
+
+Reference exactVisibility(const Model& model, Camera view, const std::vector<Curve>& curves) {
     auto [x,y,z] = view.axes();
     HLRAlgo_Projector projector(gp_Ax2({0,0,60}, {z.x,z.y,z.z}, {x.x,x.y,x.z}));
-    Handle(HLRTopoBRep_OutLiner) outline = new HLRTopoBRep_OutLiner(shape);
-    BRepTopAdaptor_MapOfShapeTool tools;
-    outline->Fill(projector, tools, 0);
+    Handle(HLRTopoBRep_OutLiner) outline = new HLRTopoBRep_OutLiner(model.shape);
     auto& topology = outline->DataStructure();
-    TopTools_IndexedMapOfShape sources;
-    std::vector<Curve> curves;
-    for (TopExp_Explorer it(outline->OutLinedShape(), TopAbs_FACE); it.More(); it.Next()) {
-        auto face = TopoDS::Face(it.Current());
-        auto original = TopoDS::Face(topology.NewSOldS(face));
-        int index = faces.FindIndex(original) - 1;
-        for (int k = 0; k <= density + 1; ++k) {
-            double s = double(k) / (density + 1);
-            for (int axis : {0, 1}) {
-                curves.push_back({scene.at(index), axis, s});
-                sources.Add(sourceEdge(curves.back(), original, face, topology));
-                if (sources.Size() != int(curves.size())) throw std::runtime_error("Missing source edge");
+    TopTools_IndexedMapOfShape sources = model.edges;
+    if (!model.patches.empty()) {
+        BRepTopAdaptor_MapOfShapeTool tools;
+        outline->Fill(projector, tools, 0);
+        size_t count = curves.size() / model.patches.size();
+        for (TopExp_Explorer it(outline->OutLinedShape(), TopAbs_FACE); it.More(); it.Next()) {
+            auto face = TopoDS::Face(it.Current());
+            auto original = TopoDS::Face(topology.NewSOldS(face));
+            int index = model.faces.FindIndex(original) - 1;
+            for (size_t j = 0; j < count; ++j) {
+                size_t id = index * count + j;
+                if (sources.Add(sourceEdge(curves.at(id), original, face, topology)) != int(id + 1))
+                    throw std::runtime_error("Missing source edge");
             }
         }
     }
@@ -174,14 +195,17 @@ std::vector<Curve> benchmark(const std::vector<Patch>& scene, Camera view, int d
     algo->Load(outline);
     exact(algo, projector);
     auto data = algo->DataStructure();
-    if (data->NbFaces() != int(scene.size())) throw std::runtime_error("Incomplete HLR scene");
+    if (data->NbFaces() != model.faces.Size()) throw std::runtime_error("Incomplete HLR scene");
+    std::vector<Parts> parts(curves.size());
     for (int i = 1; i <= data->NbEdges(); ++i) {
         auto edge = TopoDS::Edge(data->EdgeMap()(i));
         if (BRep_Tool::Degenerated(edge)) continue;
         int id = sources.FindIndex(edge);
         if (!id) id = sources.FindIndex(topology.NewSOldS(edge));
-        if (id) classify(curves[id-1], data->EDataArray()(i));
+        if (id) classify(parts[id-1], curves[id-1], data->EDataArray()(i));
     }
-    excludeConflictingSeams(curves);
-    return curves;
+    if (!model.patches.empty()) excludeConflictingSeams(curves, parts);
+    Reference result;
+    for (size_t i = 0; i < curves.size(); ++i) result.push_back(partition(curves[i], parts[i]));
+    return result;
 }

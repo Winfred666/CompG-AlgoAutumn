@@ -1,0 +1,62 @@
+#include "model.hpp"
+#include <BRepBuilderAPI_MakeFace.hxx>
+#include <BRep_Builder.hxx>
+#include <BRep_Tool.hxx>
+#include <Geom_BezierSurface.hxx>
+#include <STEPControl_Reader.hxx>
+#include <Standard_HashUtils.hxx>
+#include <TopExp.hxx>
+#include <TopoDS.hxx>
+#include <fstream>
+
+static TopoDS_Shape teapot(const std::vector<Patch>& patches) {
+    if (patches.size() != 32) throw std::runtime_error("Expected 32 teapot patches");
+    BRep_Builder builder;
+    TopoDS_Compound shape;
+    builder.MakeCompound(shape);
+    for (const Patch& patch : patches) {
+        TColgp_Array2OfPnt poles(1, 4, 1, 4);
+        for (int i = 0; i < 16; ++i) {
+            auto [x,y,z] = patch[i];
+            poles.SetValue(i/4+1, i%4+1, {x,y,z});
+        }
+        TopoDS_Face face = BRepBuilderAPI_MakeFace(new Geom_BezierSurface(poles), Precision::Confusion());
+        builder.Add(shape, face);
+    }
+    return shape;
+}
+
+Model loadModel(const std::string& name, const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file) throw std::runtime_error("Cannot open " + path);
+    std::string bytes{std::istreambuf_iterator<char>(file), {}};
+    std::istringstream input(bytes);
+    Model model;
+    model.name = name;
+    model.version = opencascade::hashBytes(bytes.data(), bytes.size());
+    if (name == "utah") {
+        model.patches = loadPatches(input);
+        model.shape = teapot(model.patches);
+    } else {
+        STEPControl_Reader reader;
+        if (reader.ReadStream(path.c_str(), input) != IFSelect_RetDone || !reader.TransferRoots())
+            throw std::runtime_error("Cannot transfer " + path);
+        model.shape = reader.OneShape();
+        TopExp::MapShapes(model.shape, TopAbs_EDGE, model.edges);
+    }
+    TopExp::MapShapes(model.shape, TopAbs_FACE, model.faces);
+    return model;
+}
+
+std::vector<Curve> Model::curves(int density) const {
+    std::vector<Curve> result;
+    for (const Patch& patch : patches)
+        for (int k = 0; k <= density + 1; ++k)
+            for (int axis : {0, 1})
+                result.push_back({&patch, axis, double(k) / (density + 1), {}});
+    for (int i = 1; i <= edges.Size(); ++i) {
+        auto& curve = result.emplace_back();
+        curve.edge = BRep_Tool::Curve(TopoDS::Edge(edges(i)), curve.first, curve.last);
+    }
+    return result;
+}

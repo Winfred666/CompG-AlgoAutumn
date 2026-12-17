@@ -1,7 +1,6 @@
 #pragma once
 #include <array>
 #include <cmath>
-#include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -12,9 +11,7 @@ struct Point {
 
 using Patch = std::array<Point, 16>;
 
-inline std::vector<Patch> loadPatches(const char* path) {
-    std::ifstream input(path);
-    if (!input) throw std::runtime_error("Cannot open patch data");
+inline std::vector<Patch> loadPatches(std::istream& input) {
     std::vector<Patch> patches;
     Patch patch;
     int row = 0;
