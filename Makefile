@@ -29,3 +29,8 @@ build/grid: LDLIBS = -L$(LIB) -Wl,--disable-new-dtags,-rpath,$(LIB) \
 build/%: bench/%.cpp bench/scores.hpp src/surface.hpp src/visibility.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@ $(LDLIBS)
+
+.PHONY: check-staged
+check-staged:
+	git diff --cached --check >/dev/null
+	git hook run pre-commit
