@@ -26,7 +26,7 @@ build/grid: CXXFLAGS += -isystem $(OCCT)/include/opencascade
 build/grid: LDLIBS = -L$(LIB) -Wl,--disable-new-dtags,-rpath,$(LIB) \
 	-lTKDESTEP -lTKXSBase -lTKHLR -lTKOffset -lTKTopAlgo -lTKBRep -lTKG3d -lTKG2d -lTKMath -lTKernel
 
-build/%: bench/%.cpp bench/scores.hpp src/surface.hpp src/visibility.hpp
+build/%: bench/%.cpp bench/scores.hpp src/surface.hpp src/pipeline.hpp src/visibility.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@ $(LDLIBS)
 

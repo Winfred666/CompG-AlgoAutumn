@@ -3,13 +3,25 @@
 #include <cmath>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
+
+struct Point;
+using Patch = std::array<Point, 16>;
 
 struct Point {
     double x, y, z;
+    const Patch* patch = nullptr;
+    double u = 0, v = 0;
+
+    template<std::size_t I>
+    double get() const { return std::get<I>(std::tie(x, y, z)); }
+
+    bool operator==(const Point& p) const { return x == p.x && y == p.y && z == p.z; }
 };
 
-using Patch = std::array<Point, 16>;
+template<> struct std::tuple_size<Point> : std::integral_constant<std::size_t, 3> {};
+template<std::size_t I> struct std::tuple_element<I, Point> { using type = double; };
 
 inline std::vector<Patch> loadPatches(std::istream& input) {
     std::vector<Patch> patches;
@@ -44,7 +56,7 @@ inline auto basis(double t) {
 
 inline Point evaluate(const Patch& patch, double u, double v) {
     auto a = basis(u), b = basis(v);
-    Point p{};
+    Point p{0, 0, 0, &patch, u, v};
     for (int i = 0; i < 16; ++i) {
         double w = a[i / 4] * b[i % 4];
         p.x += w * patch[i].x;

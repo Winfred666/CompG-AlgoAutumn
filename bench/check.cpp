@@ -20,6 +20,5 @@ int main() {
     std::cout << "case,tp,fp,fn,tn,visible_f1\nhalf_cover,"
               << scores.tp << ',' << scores.fp << ',' << scores.fn << ',' << scores.tn << ','
               << scores.f1() << '\n';
-    if (std::string(variant) == "B0" && scores.fp != 64) return 1;
-    return scores.fn == 0 ? 0 : 1;
+    return scores.fp || scores.fn;
 }
