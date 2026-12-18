@@ -9,11 +9,10 @@
 #include <TopoDS.hxx>
 #include <fstream>
 
-static TopoDS_Shape teapot(const std::vector<Patch>& patches) {
-    if (patches.size() != 32) throw std::runtime_error("Expected 32 teapot patches");
+void Model::buildFaces() {
     BRep_Builder builder;
-    TopoDS_Compound shape;
-    builder.MakeCompound(shape);
+    TopoDS_Compound compound;
+    builder.MakeCompound(compound);
     for (const Patch& patch : patches) {
         TColgp_Array2OfPnt poles(1, 4, 1, 4);
         for (int i = 0; i < 16; ++i) {
@@ -21,9 +20,10 @@ static TopoDS_Shape teapot(const std::vector<Patch>& patches) {
             poles.SetValue(i/4+1, i%4+1, {x,y,z});
         }
         TopoDS_Face face = BRepBuilderAPI_MakeFace(new Geom_BezierSurface(poles), Precision::Confusion());
-        builder.Add(shape, face);
+        builder.Add(compound, face);
     }
-    return shape;
+    shape = compound;
+    TopExp::MapShapes(shape, TopAbs_FACE, faces);
 }
 
 Model loadModel(const std::string& name, const std::string& path) {
@@ -36,15 +36,16 @@ Model loadModel(const std::string& name, const std::string& path) {
     model.version = opencascade::hashBytes(bytes.data(), bytes.size());
     if (name == "utah") {
         model.patches = loadPatches(input);
-        model.shape = teapot(model.patches);
+        if (model.patches.size() != 32) throw std::runtime_error("Expected 32 teapot patches");
+        model.buildFaces();
     } else {
         STEPControl_Reader reader;
         if (reader.ReadStream(path.c_str(), input) != IFSelect_RetDone || !reader.TransferRoots())
             throw std::runtime_error("Cannot transfer " + path);
         model.shape = reader.OneShape();
         TopExp::MapShapes(model.shape, TopAbs_EDGE, model.edges);
+        TopExp::MapShapes(model.shape, TopAbs_FACE, model.faces);
     }
-    TopExp::MapShapes(model.shape, TopAbs_FACE, model.faces);
     return model;
 }
 

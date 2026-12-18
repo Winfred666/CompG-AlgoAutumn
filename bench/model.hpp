@@ -32,6 +32,7 @@ struct Model {
     TopoDS_Shape shape;
     TopTools_IndexedMapOfShape faces, edges;
 
+    void buildFaces();
     std::vector<Curve> curves(int density) const;
     std::vector<Curve> curves(const std::vector<int>& densities) const;
 };

@@ -4,9 +4,11 @@
 inline constexpr auto variant = "B2";
 inline constexpr auto method = "Polygon HLR";
 
-inline bool visible(Point p, const std::vector<Patch>& scene, const Camera& view) {
-    static thread_local polygon::Pipeline pipeline(scene);
-    if (pipeline.scene != scene) pipeline = polygon::Pipeline(scene);
+inline bool visible(Point p, const std::vector<Patch>& scene, const Camera& view, int bands = polygon::bands) {
+    int steps = bands * polygon::cells;
+    static thread_local polygon::Pipeline pipeline(scene, polygon::parameters(steps));
+    if (pipeline.mesh.stride != steps+1 || pipeline.scene != scene)
+        pipeline = polygon::Pipeline(scene, polygon::parameters(steps));
     if (pipeline.projected.empty() || pipeline.camera.azimuth != view.azimuth ||
         pipeline.camera.elevation != view.elevation) pipeline.project(view);
     if (!p.patch) return pipeline.freePoint(p);

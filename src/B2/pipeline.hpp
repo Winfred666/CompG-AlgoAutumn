@@ -159,6 +159,7 @@ struct Pipeline {
     }
 
     bool lookup(int patch, double u, double v) {
+        int bands = (mesh.stride-1)/cells, curves = 2*(bands+1);
         if (lines[patch].empty()) {
             for (auto& group : lines)
                 for (int k = 0; k < curves; ++k)
