@@ -1,5 +1,5 @@
 #pragma once
-#include "../surface.hpp"
+#include "mesh.hpp"
 #include <algorithm>
 #if __has_include(<HLRAlgo_PolyAlgo.hxx>)
 #include <HLRAlgo_EdgeStatus.hxx>
@@ -9,40 +9,11 @@
 #endif
 
 namespace polygon {
-constexpr int bands = 3, cells = 32, steps = bands * cells, stride = steps + 1;
-constexpr int tileSize = 16, tilesAcross = steps / tileSize;
-constexpr int curves = 2 * (bands + 1);
-constexpr double tolerance = 1e-8;
-using Grid = std::array<Point, stride * stride>;
-using Intervals = std::vector<std::pair<double, double>>;
-
-struct Mesh {
-    std::vector<Grid> nodes;
-    std::array<std::vector<std::array<int, 3>>, tilesAcross * tilesAcross> tiles;
-    explicit Mesh(const std::vector<Patch>& scene) : nodes(scene.size()) {
-        for (std::size_t p = 0; p < scene.size(); ++p)
-            for (int i = 0; i <= steps; ++i)
-                for (int j = 0; j <= steps; ++j)
-                    nodes[p][i*stride+j] = evaluate(scene[p], double(i)/steps, double(j)/steps);
-        for (int i = 0; i < steps; ++i)
-            for (int j = 0; j < steps; ++j) {
-                int a = i*stride+j, b = a+stride;
-                auto& tile = tiles[i/tileSize*tilesAcross + j/tileSize];
-                tile.push_back({a, b, b+1});
-                tile.push_back({a, b+1, a+1});
-            }
-    }
-};
-
-inline double area(const Point& a, const Point& b, const Point& c) {
-    return (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x);
-}
-
 #if __has_include(<HLRAlgo_PolyAlgo.hxx>)
 struct ProjectedVertices {
     std::vector<std::pair<double, double>> xy;
     explicit ProjectedVertices(const std::vector<Grid>& grids) {
-        xy.reserve(grids.size() * stride * stride);
+        if (!grids.empty()) xy.reserve(grids.size() * grids.front().size());
         for (const auto& grid : grids)
             for (const auto& p : grid) xy.emplace_back(p.x, p.y);
         std::sort(xy.begin(), xy.end());
@@ -70,8 +41,8 @@ inline gp_XYZ interpolate(const Point& a, const Point& b, double t) {
     return {(1-t)*a.x+t*b.x, (1-t)*a.y+t*b.y, (1-t)*a.z+t*b.z};
 }
 
-inline std::vector<Intervals> clip(const Mesh& mesh, const std::vector<Grid>& projected) {
-    struct Piece { int curve; double first, last; };
+inline void clip(const Mesh& mesh, const std::vector<Grid>& projected, Lines& lines) {
+    struct Piece { Stroke* curve; double first, last; };
     std::vector<Piece> pieces;
     pieces.reserve(projected.size() * curves * steps);
     ProjectedVertices vertices(projected);
@@ -101,10 +72,9 @@ inline std::vector<Intervals> clip(const Mesh& mesh, const std::vector<Grid>& pr
             }
             if (hiding) data->HPHDat(new HLRAlgo_HArray1OfPHDat(1, hiding));
         }
-        for (int k = 0; k < curves; ++k) {
-            int fixed = k/2 * cells, delta = k%2 ? 1 : stride;
-            int a = k%2 ? fixed*stride : fixed;
-            for (int j = 0; j < steps; ++j, a += delta) {
+        for (auto& line : lines[p]) {
+            int a = line.start, delta = line.delta, count = line.count;
+            for (int j = 0; j < count; ++j, a += delta) {
                 int b = a + delta;
                 const auto& x = mesh.nodes[p][a];
                 const auto& y = mesh.nodes[p][b];
@@ -121,21 +91,20 @@ inline std::vector<Intervals> clip(const Mesh& mesh, const std::vector<Grid>& pr
                     edge.Indices().Face1Pt1 = a;
                     edge.Indices().Face1Pt2 = b;
                     shell->Edges().Append(edge);
-                    pieces.push_back({p*curves+k, (j+from)/steps, (j+to)/steps});
+                    pieces.push_back({&line, (j+from)/count, (j+to)/count});
                     from = to;
                 }
             }
         }
     }
     hlr.Update();
-    std::vector<Intervals> result(projected.size() * curves);
     for (hlr.InitHide(); hlr.MoreHide(); hlr.NextHide()) {
         HLRAlgo_EdgeStatus status;
         int id;
         bool reg1, regn, outline, internal;
         hlr.Hide(status, id, reg1, regn, outline, internal);
         auto [curve, first, last] = pieces[id];
-        auto& parts = result[curve];
+        auto& parts = curve->spans;
         for (int i = 1; i <= status.NbVisiblePart(); ++i) {
             double a, b;
             float ta, tb;
@@ -145,10 +114,9 @@ inline std::vector<Intervals> clip(const Mesh& mesh, const std::vector<Grid>& pr
             else parts.emplace_back(lo, hi);
         }
     }
-    return result;
 }
 #else
-inline std::vector<Intervals> clip(const Mesh&, const std::vector<Grid>&) {
+inline void clip(const Mesh&, const std::vector<Grid>&, Lines&) {
     throw std::runtime_error("Curve intervals require OCCT polygon HLR");
 }
 #endif
@@ -158,15 +126,20 @@ struct Pipeline {
     Mesh mesh;
     Camera camera{};
     std::vector<Grid> projected;
-    std::vector<Intervals> intervals;
-    explicit Pipeline(const std::vector<Patch>& patches) : scene(patches), mesh(scene) {}
+    Lines lines;
+
+    explicit Pipeline(const std::vector<Patch>& patches, const std::vector<double>& knots = parameters(steps))
+        : scene(patches), mesh(scene, knots), lines(scene.size()) {}
+
     void project(Camera view) {
         camera = view;
         projected.resize(scene.size());
-        for (std::size_t p = 0; p < scene.size(); ++p)
+        for (std::size_t p = 0; p < scene.size(); ++p) {
+            lines[p].clear();
+            projected[p].resize(mesh.nodes[p].size());
             std::transform(mesh.nodes[p].begin(), mesh.nodes[p].end(), projected[p].begin(),
                            [&](const Point& pt) { return view.project(pt); });
-        intervals.clear();
+        }
     }
 
     bool freePoint(Point p) const {
@@ -186,11 +159,16 @@ struct Pipeline {
     }
 
     bool lookup(int patch, double u, double v) {
-        if (intervals.empty()) intervals = clip(mesh, projected);
+        if (lines[patch].empty()) {
+            for (auto& group : lines)
+                for (int k = 0; k < curves; ++k)
+                    group.push_back(mesh.isoline(k%2, k/2 * cells));
+            clip(mesh, projected, lines);
+        }
         for (int k = 0; k < curves; ++k) {
             if ((k%2 ? u : v) != double(k/2)/bands) continue;
             double t = k%2 ? v : u;
-            for (auto [lo, hi] : intervals[patch*curves+k])
+            for (auto [lo, hi] : lines[patch][k].spans)
                 if (lo <= t && t <= hi) return true;
             return false;
         }

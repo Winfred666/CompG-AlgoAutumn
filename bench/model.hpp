@@ -3,6 +3,8 @@
 #include <Geom_Curve.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 
+inline constexpr std::array<Camera, 3> views{{{0, 0}, {35, 25}, {70, 50}}};
+
 struct Curve {
     const Patch* patch = nullptr;
     int axis = 0;
@@ -31,6 +33,7 @@ struct Model {
     TopTools_IndexedMapOfShape faces, edges;
 
     std::vector<Curve> curves(int density) const;
+    std::vector<Curve> curves(const std::vector<int>& densities) const;
 };
 
 Model loadModel(const std::string& name, const std::string& path);

@@ -11,7 +11,6 @@
 #include <limits>
 
 using Clock = std::chrono::steady_clock;
-constexpr std::array<Camera, 3> views{{{0, 0}, {35, 25}, {70, 50}}};
 
 void label(std::ostream& out, int x, int y, int size, const std::string& value) {
     out << "<text x='" << x << "' y='" << y << "' font-size='" << size

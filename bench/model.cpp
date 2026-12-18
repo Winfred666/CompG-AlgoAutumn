@@ -49,11 +49,17 @@ Model loadModel(const std::string& name, const std::string& path) {
 }
 
 std::vector<Curve> Model::curves(int density) const {
+    return curves(std::vector<int>(patches.size(), density));
+}
+
+std::vector<Curve> Model::curves(const std::vector<int>& densities) const {
     std::vector<Curve> result;
-    for (const Patch& patch : patches)
+    for (size_t p = 0; p < patches.size(); ++p) {
+        int density = densities.at(p);
         for (int k = 0; k <= density + 1; ++k)
             for (int axis : {0, 1})
-                result.push_back({&patch, axis, double(k) / (density + 1), {}});
+                result.push_back({&patches[p], axis, double(k) / (density + 1), {}});
+    }
     for (int i = 1; i <= edges.Size(); ++i) {
         auto& curve = result.emplace_back();
         curve.edge = BRep_Tool::Curve(TopoDS::Edge(edges(i)), curve.first, curve.last);
