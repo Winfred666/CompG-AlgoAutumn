@@ -1,4 +1,4 @@
-#include "../src/visibility.hpp"
+#include "visibility.hpp"
 #include "reference.hpp"
 #include "scores.hpp"
 #include <Bnd_Box2d.hxx>

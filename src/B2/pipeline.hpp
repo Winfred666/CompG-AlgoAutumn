@@ -1,5 +1,5 @@
 #pragma once
-#include "surface.hpp"
+#include "../surface.hpp"
 #include <algorithm>
 #if __has_include(<HLRAlgo_PolyAlgo.hxx>)
 #include <HLRAlgo_EdgeStatus.hxx>

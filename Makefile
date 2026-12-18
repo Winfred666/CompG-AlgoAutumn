@@ -3,32 +3,42 @@ DATA ?= CG13/Utah Teapot Bezier Patch Data.txt
 STEP ?= $(HOME)/.local/share/CompG-AlgoAutumn/OCCT-7.9.2
 REFS ?= $(HOME)/.cache/CompG-AlgoAutumn
 MODE ?= auto
+VARIANT ?= B2
+SOLVER := src/$(VARIANT)
+BUILD := $(if $(filter B2,$(VARIANT)),build,build/$(VARIANT))
+GRID := $(BUILD)/grid
 
 OCCT ?= $(firstword $(wildcard $(HOME)/.local/opt/occt-7.9.2-step/usr $(HOME)/.local/opt/occt-7.9.2/usr) /usr)
 LIB = $(OCCT)/lib/x86_64-linux-gnu
 
-.PHONY: check grid
+.PHONY: check grid help
 
-check: build/check build/grid
-	build/check
+check: $(BUILD)/check $(GRID)
+	$<
 
 grid: check $(STEP)/linkrods.step $(STEP)/screw.step
-	build/grid "$(DATA)" "$(STEP)" "$(REFS)" "$(MODE)" build/grid.svg > build/grid.csv
-	rsvg-convert -z 2 build/grid.svg -o build/grid.png
-	cat build/grid.csv
+	$(GRID) "$(DATA)" "$(STEP)" "$(REFS)" "$(MODE)" $(GRID).svg > $(GRID).csv
+	rsvg-convert -z 2 $(GRID).svg -o $(GRID).png
+	cat $(GRID).csv
+
+help:
+	@echo 'make grid DATA="path/to/Utah Teapot Bezier Patch Data.txt" VARIANT=B2'
+	@echo 'src/B0  Draw every segment'
+	@echo 'src/B1  Cast a ray from each segment midpoint'
+	@echo 'src/B2  Clip curves against projected triangles (default)'
 
 $(STEP)/%.step:
 	mkdir -p "$(@D)"
 	curl -fsSL --remove-on-error "https://raw.githubusercontent.com/Open-Cascade-SAS/OCCT/V7_9_2/data/step/$(@F)" -o "$@"
 
-build/grid: bench/model.cpp bench/model.hpp bench/hlr.cpp bench/hlr.hpp bench/reference.cpp bench/reference.hpp
-build/grid: CXXFLAGS += -isystem $(OCCT)/include/opencascade
-build/grid: LDLIBS = -L$(LIB) -Wl,--disable-new-dtags,-rpath,$(LIB) \
+$(GRID): bench/model.cpp bench/model.hpp bench/hlr.cpp bench/hlr.hpp bench/reference.cpp bench/reference.hpp
+$(GRID): CXXFLAGS += -isystem $(OCCT)/include/opencascade
+$(GRID): LDLIBS = -L$(LIB) -Wl,--disable-new-dtags,-rpath,$(LIB) \
 	-lTKDESTEP -lTKXSBase -lTKHLR -lTKOffset -lTKTopAlgo -lTKBRep -lTKG3d -lTKG2d -lTKMath -lTKernel
 
-build/%: bench/%.cpp bench/scores.hpp src/surface.hpp src/pipeline.hpp src/visibility.hpp
-	mkdir -p build
-	$(CXX) $(CXXFLAGS) $(filter %.cpp,$^) -o $@ $(LDLIBS)
+$(BUILD)/%: bench/%.cpp bench/scores.hpp src/surface.hpp $(wildcard $(SOLVER)/*.hpp)
+	mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -I$(SOLVER) $(filter %.cpp,$^) -o $@ $(LDLIBS)
 
 .PHONY: check-staged
 check-staged:

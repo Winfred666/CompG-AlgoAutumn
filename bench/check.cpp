@@ -1,6 +1,7 @@
-#include "../src/visibility.hpp"
+#include "visibility.hpp"
 #include "scores.hpp"
 #include <iostream>
+#include <string_view>
 
 int main() {
     Patch front{};
@@ -20,5 +21,6 @@ int main() {
     std::cout << "case,tp,fp,fn,tn,visible_f1\nhalf_cover,"
               << scores.tp << ',' << scores.fp << ',' << scores.fn << ',' << scores.tn << ','
               << scores.f1() << '\n';
-    return scores.fp || scores.fn;
+    int expectedFP = std::string_view(variant) == "B0" ? 64 : 0;
+    return scores.fp != expectedFP || scores.fn;
 }
