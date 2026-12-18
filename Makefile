@@ -33,4 +33,4 @@ build/%: bench/%.cpp bench/scores.hpp src/surface.hpp src/visibility.hpp
 .PHONY: check-staged
 check-staged:
 	git diff --cached --check >/dev/null
-	git hook run pre-commit
+	git hook run pre-commit || { echo "See https://github.com/Winfred666/multica-featssship/blob/fccb73dd70651da16e2c295f366402b5fb8fa97c/.githooks/featssship-check.py" >&2; exit 1; }
